@@ -165,10 +165,19 @@ def render(result: dict, changes: dict, cfg: dict, state: dict | None = None) ->
         if approx
         else ""
     )
+    glossary = cfg.get("glossary_link")
+    glossary_sentence = (
+        f' O significado de cada termo está no <a href="{escape(glossary)}">glossário</a>.'
+        if glossary
+        else ""
+    )
+    glossary_item = (
+        f' <a href="{escape(glossary)}">Glossário dos termos</a>.' if glossary else ""
+    )
     body = f"""
 <h1>{escape(heading)}</h1>
 <p>Fechamento de {price_date}. Ações americanas que dão lucro, em ordem de retorno em 6 meses.
-No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"))}.</p>
+No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"))}.{glossary_sentence}</p>
 <div class="fig"><div><b>{len(main)}</b>na lista principal</div><div><b>{at_entry}</b>no ponto de entrada</div>
 <div><b>{len(lists["no_peg"])}</b>lucrativas sem PEG</div><div><b>{len(lists["loss_making"])}</b>no prejuízo</div></div>
 {dates_note}
@@ -191,7 +200,7 @@ No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"
 <li>Comparações de lucro e receita usam a soma dos últimos 4 trimestres contra os 4 anteriores; quando o Yahoo não tem trimestres suficientes, o último trimestre contra o mesmo do ano anterior (ou o ano fiscal, para quem divulga por semestre).</li>
 <li>PEG = P/L projetado dividido pelo crescimento de lucro esperado para o próximo ano. ROIC = lucro operacional após imposto dividido pelo capital investido.</li>
 {approx_item}
-<li>Bancos e seguradoras ficam fora. <a href="{escape(cfg["rules_link"])}">Regras completas</a>.</li>
+<li>Bancos e seguradoras ficam fora. <a href="{escape(cfg["rules_link"])}">Regras completas</a>.{glossary_item}</li>
 </ul>
 <p class="mut">Gerado pelo pacote us_stock_list, regras versão {escape(result["rules_version"])}.</p>
 """

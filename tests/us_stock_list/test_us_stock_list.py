@@ -149,7 +149,9 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(summary["changes"]["entered"], ["GOOD"])
             self.assertEqual(summary["changes"]["left"], ["XYZ"])
             self.assertTrue(summary["has_changes"])
-            new_state = page.read_state_from_page((output / "list.html").read_text())
+            html = (output / "list.html").read_text()
+            self.assertIn(config.DEFAULTS["glossary_link"], html)
+            new_state = page.read_state_from_page(html)
             self.assertEqual(new_state["slug"], "abc")
             self.assertEqual(new_state["previous"]["price_date"], "2020-01-01")
             self.assertEqual(

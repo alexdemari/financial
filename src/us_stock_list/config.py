@@ -13,6 +13,7 @@ from pathlib import Path
 DEFAULTS: dict = {
     "rules_version": "2026-12-17",
     "rules_link": "https://claude.ai/artifact/5ezYos7k5dDgLhUobjTj2F",
+    "glossary_link": "https://claude.ai/artifact/BpkiQ3zHXrxjTg3xnjLfBb",
     "benchmark": "SPY",
     "universe": {
         # Yahoo exchange codes: NYQ = NYSE; NMS, NGM, NCM = Nasdaq (Global Select, Global, Capital)
