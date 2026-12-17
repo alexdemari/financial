@@ -141,14 +141,14 @@ crypto-status:
     PYTHONPATH=src uv run python -c "import json; from pathlib import Path; path = Path('data/crypto/cost_basis.json'); print('Nenhum cost basis. Rode: just crypto-import') if not path.exists() else [print(f'{asset}: qty={info[\"quantity\"]:.6f} preco_medio=R$ {info[\"avg_cost_brl_ptax\"]:,.2f}') for asset, info in json.loads(path.read_text())[\"assets\"].items() if info[\"quantity\"] > 0.0001]"
 
 
-# Lista diária de ações americanas (regras no doc "Regras para a lista de ações americanas")
-lista-acoes-baixar:
-    PYTHONPATH=src uv run python -m lista_acoes baixar --dados data/lista_acoes -v
+# Daily US stock list (rules in the doc "Regras para a lista de ações americanas")
+us-stock-list-download:
+    PYTHONPATH=src uv run python -m us_stock_list download --data data/us_stock_list -v
 
-lista-acoes-regras estado="":
-    PYTHONPATH=src uv run python -m lista_acoes regras --dados data/lista_acoes --saida reports/lista_acoes {{ if estado != "" { "--estado " + estado } else { "" } }}
+us-stock-list-rules state="":
+    PYTHONPATH=src uv run python -m us_stock_list rules --data data/us_stock_list --output reports/us_stock_list {{ if state != "" { "--state " + state } else { "" } }}
 
-lista-acoes: lista-acoes-baixar lista-acoes-regras
+us-stock-list: us-stock-list-download us-stock-list-rules
 
 # Full local quality check before committing
 check: format lint-fix type-check test
