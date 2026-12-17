@@ -23,6 +23,7 @@ into a single modular monolith.
 | Open options exit monitor (DTE, signals) | `market_scanner.exit_monitor` | `just positions` |
 | Brazilian IRPF annual report (USD → BRL via PTAX) | `irpf_report` | `just irpf` |
 | Parse BTG extrato XLSX into canonical CSVs | `btg_parser` | `just btg-parse` |
+| Daily US stock list by fundamental + trend rules (yfinance) | `us_stock_list` | `just us-stock-list` |
 | Read-only local dashboard (Patrimônio, Trades, Scanner, ...) | `web` | `just web` |
 
 ---

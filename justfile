@@ -141,6 +141,15 @@ crypto-status:
     PYTHONPATH=src uv run python -c "import json; from pathlib import Path; path = Path('data/crypto/cost_basis.json'); print('Nenhum cost basis. Rode: just crypto-import') if not path.exists() else [print(f'{asset}: qty={info[\"quantity\"]:.6f} preco_medio=R$ {info[\"avg_cost_brl_ptax\"]:,.2f}') for asset, info in json.loads(path.read_text())[\"assets\"].items() if info[\"quantity\"] > 0.0001]"
 
 
+# Daily US stock list (rules in the doc "Regras para a lista de ações americanas")
+us-stock-list-download:
+    PYTHONPATH=src uv run python -m us_stock_list download --data data/us_stock_list -v
+
+us-stock-list-rules state="":
+    PYTHONPATH=src uv run python -m us_stock_list rules --data data/us_stock_list --output reports/us_stock_list {{ if state != "" { "--state " + state } else { "" } }}
+
+us-stock-list: us-stock-list-download us-stock-list-rules
+
 # Full local quality check before committing
 check: format lint-fix type-check test
 
