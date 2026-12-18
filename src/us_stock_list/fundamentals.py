@@ -152,3 +152,56 @@ def shares_outstanding(f: dict) -> Comparison:
         if len(annual) >= 2:
             return Comparison(annual[0][1], annual[1][1], "annual")
     return Comparison(None, None, None)
+
+
+@dataclass
+class MidCycle:
+    """Averages over the fiscal years on file, to judge cyclical stocks by the whole cycle."""
+
+    years: int
+    operating_margin: float | None
+    net_margin: float | None
+    free_cash_flow: float | None
+    first_revenue: float | None
+    first_date: str | None
+
+
+def _margins(f: dict, line_items: tuple[str, ...]) -> list[float]:
+    revenue = dict(series(f.get("income_annual"), "Total Revenue", "Operating Revenue"))
+    out = []
+    for d, value in series(f.get("income_annual"), *line_items):
+        if revenue.get(d):
+            out.append(value / revenue[d])
+    return out
+
+
+def mid_cycle(f: dict) -> MidCycle:
+    """Average annual margins and free cash flow over the fiscal years Yahoo gives (usually 4)."""
+    operating = _margins(f, ("Operating Income",))
+    net = _margins(
+        f,
+        (
+            "Net Income Common Stockholders",
+            "Net Income From Continuing Operation Net Minority Interest",
+            "Net Income",
+        ),
+    )
+    fcf = [v for _, v in series(f.get("cashflow_annual"), "Free Cash Flow")]
+    revenue = series(f.get("income_annual"), "Total Revenue", "Operating Revenue")
+    return MidCycle(
+        years=len(operating),
+        operating_margin=sum(operating) / len(operating) if operating else None,
+        net_margin=sum(net) / len(net) if net else None,
+        free_cash_flow=sum(fcf) / len(fcf) if fcf else None,
+        first_revenue=revenue[-1][1] if revenue else None,
+        first_date=revenue[-1][0] if revenue else None,
+    )
+
+
+def latest_date(f: dict, statement: str, *line_items: str) -> str | None:
+    """Date of the newest quarter (or fiscal year) for the line item."""
+    for period in ("quarterly", "annual"):
+        s = series(f.get(f"{statement}_{period}"), *line_items)
+        if s:
+            return s[0][0]
+    return None

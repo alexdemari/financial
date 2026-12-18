@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 DEFAULTS: dict = {
-    "rules_version": "2026-12-17",
+    "rules_version": "2026-12-18",
     "rules_link": "https://claude.ai/artifact/5ezYos7k5dDgLhUobjTj2F",
     "glossary_link": "https://claude.ai/artifact/BpkiQ3zHXrxjTg3xnjLfBb",
     "benchmark": "SPY",
@@ -35,6 +35,29 @@ DEFAULTS: dict = {
         "max_expected_growth": 1.0,
         "min_roic": 0.10,
         "default_tax_rate": 0.21,
+    },
+    # Cyclical stocks: judged by mid-cycle profit (average margin of the fiscal years on file
+    # applied to current revenue) instead of the profit of the last 12 months.
+    # Matched against Yahoo's sector (whole sector) or industry (exact name).
+    "cyclical": {
+        "enabled": True,
+        "sectors": ["Energy", "Basic Materials"],
+        "industries": [
+            "Semiconductors",
+            "Semiconductor Equipment & Materials",
+            "Auto Manufacturers",
+            "Auto Parts",
+            "Recreational Vehicles",
+            "Residential Construction",
+            "Farm & Heavy Construction Machinery",
+            "Airlines",
+            "Marine Shipping",
+            "Trucking",
+        ],
+        "min_years": 3,
+        # Current operating margin above this multiple of the mid-cycle margin = profit at a peak.
+        "max_peak_ratio": 1.5,
+        "min_revenue_cagr": 0.05,
     },
     "loss_making": {
         "min_revenue_growth": 0.20,

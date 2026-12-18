@@ -221,6 +221,73 @@ class Fundamentals(unittest.TestCase):
         self.assertAlmostEqual(c.change, 0.12)
 
 
+def cyclical_fundamentals(margins, quarterly_operating):
+    """Steel-like stock: 4 fiscal years with the given operating margins."""
+    years = ["2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"]
+    revenue = [400.0, 420.0, 440.0, 460.0]
+    f = profitable_fundamentals()
+    f["info"].update(
+        {"sector": "Basic Materials", "industry": "Steel", "forwardPE": 5.0}
+    )
+    f["income_quarterly"]["Operating Income"] = quarters(quarterly_operating)
+    f["income_annual"] = {
+        "Total Revenue": dict(zip(years, revenue)),
+        "Operating Income": {d: r * m for d, r, m in zip(years, revenue, margins)},
+        "Net Income": {d: r * m * 0.75 for d, r, m in zip(years, revenue, margins)},
+    }
+    f["cashflow_annual"] = {"Free Cash Flow": dict(zip(years, [20.0] * 4))}
+    return f
+
+
+class Cyclicals(unittest.TestCase):
+    def test_classification(self):
+        cfg = config.load(None)
+        self.assertTrue(
+            rules.is_cyclical({"sector": "Energy", "industry": "Oil & Gas E&P"}, cfg)
+        )
+        self.assertTrue(
+            rules.is_cyclical(
+                {"sector": "Technology", "industry": "Semiconductors"}, cfg
+            )
+        )
+        self.assertFalse(
+            rules.is_cyclical(
+                {"sector": "Technology", "industry": "Software - Application"}, cfg
+            )
+        )
+
+    def test_peak_profit_fails(self):
+        # Last 12 months: margin 111/450 = 25%, against a 10% average: profit at a peak.
+        f = cyclical_fundamentals([0.10] * 4, [30, 28, 27, 26, 25, 24, 23, 22])
+        out = rules.evaluate_fundamentals(f, config.load(None))
+        self.assertTrue(out["metrics"]["cyclical"])
+        self.assertAlmostEqual(out["metrics"]["mid_cycle_operating_margin"], 0.10)
+        self.assertFalse(out["rules"]["R1"])
+
+    def test_mid_cycle_replaces_current_profit(self):
+        # Margin now (8%) below its average (20%): passes R1; ROIC uses the average margin.
+        f = cyclical_fundamentals([0.2] * 4, [9, 9, 9, 9, 8, 8, 8, 8])
+        out = rules.evaluate_fundamentals(f, config.load(None))
+        m = out["metrics"]
+        self.assertEqual(out["group"], "profitable")
+        self.assertTrue(out["rules"]["R1"])
+        revenue = 450.0  # last 4 quarters
+        self.assertAlmostEqual(m["mid_cycle_operating_income"], 0.2 * revenue)
+        self.assertAlmostEqual(m["roic"], round(0.2 * revenue * 0.8 / 500, 4))
+        self.assertIn(
+            "cíclica: lucro de meio de ciclo, média de 4 anos fiscais",
+            out["approximations"],
+        )
+
+    def test_disabled(self):
+        cfg = config.load(None)
+        cfg["cyclical"]["enabled"] = False
+        f = cyclical_fundamentals([0.10] * 4, [30, 28, 27, 26, 25, 24, 23, 22])
+        self.assertNotIn(
+            "mid_cycle_operating_margin", rules.evaluate_fundamentals(f, cfg)["metrics"]
+        )
+
+
 class CompactState(unittest.TestCase):
     def test_keeps_only_ticker_and_entry(self):
         lists = {

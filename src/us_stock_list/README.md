@@ -66,3 +66,24 @@ rule fails on missing data.
 ```
 uv run pytest tests/us_stock_list -x -q
 ```
+
+## Cyclical stocks (rules version 2026-12-18)
+
+A stock is cyclical when Yahoo's sector is Energy or Basic Materials, or its
+industry is in `config.DEFAULTS["cyclical"]["industries"]` (semiconductors,
+autos, homebuilders, heavy machinery, airlines, shipping, trucking). For these,
+the profit of the last 12 months is replaced by a mid-cycle profit: the average
+annual operating margin of the fiscal years Yahoo gives (usually 4, at least 3)
+times the revenue of the last 12 months.
+
+- Group: profitable or loss-making by the mid-cycle profit.
+- R1: average annual free cash flow above zero, and current operating margin at
+  most 1.5x the average margin (above that, profit is at a peak).
+- R2: yearly revenue growth since the first fiscal year on file of 5% or more.
+- R4: PEG = market cap / mid-cycle net income, divided by that revenue growth
+  (not by analysts' next-year estimate).
+- R5: ROIC on the mid-cycle operating income.
+
+Four fiscal years are shorter than a full cycle, so the average can still be
+high in sectors that boomed in 2022 to 2025 (shipping, energy).
+Set `"cyclical": {"enabled": false}` in rules.json to go back to the old rules.

@@ -10,6 +10,7 @@ Funnel labels are page text, so they are in Portuguese.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 from . import fundamentals as fd
@@ -84,6 +85,46 @@ def evaluate_universe(
     return [(key, checks[key]) for key, _ in UNIVERSE_STEPS], m
 
 
+def is_cyclical(info: dict, cfg: dict) -> bool:
+    c = cfg.get("cyclical") or {}
+    if not c.get("enabled"):
+        return False
+    return info.get("sector") in c["sectors"] or info.get("industry") in c["industries"]
+
+
+def _cycle(
+    fund: dict, cfg: dict, operating_12m: float, approx: list[str]
+) -> dict | None:
+    """Mid-cycle figures for a cyclical stock, or None when there are too few fiscal years."""
+    c = cfg["cyclical"]
+    mid = fd.mid_cycle(fund)
+    revenue_12m, _ = fd.trailing_12m(
+        fund, "income", "Total Revenue", "Operating Revenue"
+    )
+    if mid.years < c["min_years"] or mid.operating_margin is None or not revenue_12m:
+        approx.append(
+            f"cíclica com menos de {c['min_years']} anos fiscais: regra normal"
+        )
+        return None
+    end = fd.latest_date(fund, "income", "Total Revenue", "Operating Revenue")
+    years = (date.fromisoformat(end) - date.fromisoformat(mid.first_date)).days / 365.25
+    cagr = (
+        None
+        if not mid.first_revenue or mid.first_revenue <= 0 or years < 1
+        else (revenue_12m / mid.first_revenue) ** (1 / years) - 1
+    )
+    approx.append(f"cíclica: lucro de meio de ciclo, média de {mid.years} anos fiscais")
+    return {
+        "years": mid.years,
+        "operating_margin": mid.operating_margin,
+        "current_margin": operating_12m / revenue_12m,
+        "operating_income": mid.operating_margin * revenue_12m,
+        "net_income": None if mid.net_margin is None else mid.net_margin * revenue_12m,
+        "free_cash_flow": mid.free_cash_flow,
+        "revenue_cagr": cagr,
+    }
+
+
 def evaluate_fundamentals(fund: dict, cfg: dict) -> dict:
     """Rules 1 to 5. Returns group, result per rule, metrics and approximations."""
     info = fund.get("info", {})
@@ -108,7 +149,17 @@ def evaluate_fundamentals(fund: dict, cfg: dict) -> dict:
             "approximations": approx,
         }
 
-    group = "profitable" if operating_12m > 0 else "loss_making"
+    cycle = _cycle(fund, cfg, operating_12m, approx) if is_cyclical(info, cfg) else None
+    m["cyclical"] = is_cyclical(info, cfg)
+    if cycle:
+        m["mid_cycle_years"] = cycle["years"]
+        m["mid_cycle_operating_margin"] = _round(cycle["operating_margin"])
+        m["current_operating_margin"] = _round(cycle["current_margin"])
+        m["mid_cycle_operating_income"] = cycle["operating_income"]
+        m["revenue_cagr"] = _round(cycle["revenue_cagr"])
+    # A cyclical stock goes to a group by its mid-cycle profit, not by the last 12 months.
+    profit = cycle["operating_income"] if cycle else operating_12m
+    group = "profitable" if profit > 0 else "loss_making"
     c = cfg[group]
     r: dict = {}
     fcf, fcf_basis = fd.trailing_12m(fund, "cashflow", "Free Cash Flow")
@@ -125,7 +176,17 @@ def evaluate_fundamentals(fund: dict, cfg: dict) -> dict:
 
     # Rule 1: profit
     if group == "profitable":
-        if fcf is None or operating.previous is None:
+        if cycle:
+            # Positive average free cash flow and margin not far above its average (not at a peak).
+            peak_ok = cycle["current_margin"] <= (
+                cfg["cyclical"]["max_peak_ratio"] * cycle["operating_margin"]
+            )
+            r["R1"] = (
+                None
+                if cycle["free_cash_flow"] is None
+                else cycle["free_cash_flow"] > 0 and peak_ok
+            )
+        elif fcf is None or operating.previous is None:
             r["R1"] = None
         else:
             r["R1"] = fcf > 0 and operating.current > operating.previous
@@ -146,9 +207,19 @@ def evaluate_fundamentals(fund: dict, cfg: dict) -> dict:
         r["R1"] = _combine([shrinking, cash_ok, revenue_up])
 
     # Rule 2: revenue
-    r["R2"] = (
-        None if revenue.change is None else revenue.change >= c["min_revenue_growth"]
-    )
+    if cycle and group == "profitable":
+        # Growth through the cycle: yearly revenue growth since the first fiscal year on file.
+        r["R2"] = (
+            None
+            if cycle["revenue_cagr"] is None
+            else cycle["revenue_cagr"] >= cfg["cyclical"]["min_revenue_cagr"]
+        )
+    else:
+        r["R2"] = (
+            None
+            if revenue.change is None
+            else revenue.change >= c["min_revenue_growth"]
+        )
 
     # Rule 3: balance sheet (debt for profitable stocks only; dilution for both)
     shares = fd.shares_outstanding(fund)
@@ -177,7 +248,23 @@ def evaluate_fundamentals(fund: dict, cfg: dict) -> dict:
         r["R3"] = _combine([dilution_ok])
 
     # Rule 4: valuation
-    if group == "profitable":
+    if group == "profitable" and cycle:
+        # P/E on mid-cycle net income and growth through the cycle (not analysts' next year).
+        market_cap = info.get("marketCap")
+        net = cycle["net_income"]
+        forward_pe = None if not market_cap or not net or net <= 0 else market_cap / net
+        growth = cycle["revenue_cagr"]
+        if forward_pe is None or growth is None:
+            r["R4"] = None
+        elif growth <= 0:
+            r["R4"] = False
+        elif growth > c["max_expected_growth"]:
+            r["R4"] = None
+        else:
+            m["peg"] = _round(forward_pe / (growth * 100), 2)
+            r["R4"] = m["peg"] <= c["max_peg"]
+        m["mid_cycle_pe"] = _round(forward_pe, 2) if forward_pe else None
+    elif group == "profitable":
         forward_pe = info.get("forwardPE")
         growth = (fund.get("growth_estimates") or {}).get("+1y")
         if forward_pe is None or growth is None:
@@ -213,9 +300,7 @@ def evaluate_fundamentals(fund: dict, cfg: dict) -> dict:
         if tax_rate is None or not 0 <= tax_rate <= 0.5:
             tax_rate = c["default_tax_rate"]
         roic = (
-            None
-            if not capital or capital <= 0
-            else operating_12m * (1 - tax_rate) / capital
+            None if not capital or capital <= 0 else profit * (1 - tax_rate) / capital
         )
         m["roic"] = _round(roic)
         r["R5"] = None if roic is None else roic > c["min_roic"]
