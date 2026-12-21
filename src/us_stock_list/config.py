@@ -66,6 +66,9 @@ DEFAULTS: dict = {
         "max_ev_revenue": 10.0,
         "max_dilution": 0.05,
     },
+    # Option activity shown on the page (not a filter): expirations up to max_days after the
+    # session (100 days always takes in the next three monthly expirations).
+    "options": {"max_days": 100},
     "technical": {
         "long_sma": 200,
         "long_sma_rising_sessions": 20,

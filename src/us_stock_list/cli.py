@@ -2,7 +2,10 @@
 
     python -m us_stock_list download --data DIR
     python -m us_stock_list rules    --data DIR --output DIR [--state FILE]
-    python -m us_stock_list all      --data DIR --output DIR [--state FILE]
+    python -m us_stock_list all      --data DIR --output DIR [--state FILE] [--skip-options]
+
+`all` also downloads option volume and open interest for the stocks in the lists (after the
+rules, so only for them). `rules` uses whatever option figures are on disk for the session.
 
 `rules` writes to --output: result-YYYY-MM-DD.json, list-YYYY-MM-DD.csv, list.html and
 state.json, and prints a JSON summary (with "has_changes") so the caller can decide
@@ -19,6 +22,7 @@ import sys
 from pathlib import Path
 
 from . import config, page, rules, storage
+from . import options as opt
 
 CSV_COLUMNS = (
     "price",
@@ -30,6 +34,8 @@ CSV_COLUMNS = (
     "peg",
     "roic",
     "ev_revenue",
+    "option_volume",
+    "option_open_interest",
 )
 
 
@@ -124,6 +130,17 @@ def cmd_rules(args: argparse.Namespace, cfg: dict) -> dict:
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     result = rules.run(Path(args.data), cfg)
+    if args.command == "all" and not args.skip_options and result["price_date"]:
+        from . import download  # imports yfinance only when needed
+
+        download.download_options(
+            Path(args.data),
+            opt.list_tickers(result),
+            result["price_date"],
+            cfg,
+            workers=args.workers,
+        )
+    opt.attach(result, Path(args.data))
     state_path = output / "state.json"
     given = read_state(args.state) if args.state else None
     previous = given if given is not None else storage.read_json(state_path)
@@ -193,6 +210,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, help="max fundamentals downloaded in this run")
     p.add_argument(
         "--workers", type=int, default=6, help="parallel fundamentals downloads"
+    )
+    p.add_argument(
+        "--skip-options",
+        action="store_true",
+        help="all: don't download option volume (the page shows what is on disk)",
     )
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)

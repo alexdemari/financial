@@ -59,6 +59,21 @@ def _br_date(iso: str | None) -> str:
 ExtraColumn = tuple[str, Callable[[dict], str]]
 
 
+def _option_volume(s: dict) -> str:
+    volume = s.get("option_volume")
+    if volume is None:
+        return "–"
+    title = f"calls {_num(s.get('option_call_volume'), 0)}, puts {_num(s.get('option_put_volume'), 0)}"
+    mark = "*" if s.get("option_volume_partial") else ""
+    return f'<span title="{escape(title)}">{_num(volume, 0)}{mark}</span>'
+
+
+OPTION_COLUMNS: list[ExtraColumn] = [
+    ("Volume de opções", _option_volume),
+    ("Contratos em aberto", lambda s: _num(s.get("option_open_interest"), 0)),
+]
+
+
 def _table(items: list[dict], extra: ExtraColumn | None = None) -> str:
     if not items:
         return '<p class="mut">Nenhuma ação nesta lista hoje.</p>'
@@ -72,8 +87,8 @@ def _table(items: list[dict], extra: ExtraColumn | None = None) -> str:
         "RSI14",
         "Ponto de entrada",
     ]
-    if extra:
-        headers.append(extra[0])
+    columns = ([extra] if extra else []) + OPTION_COLUMNS
+    headers += [c[0] for c in columns]
     rows = []
     for i, s in enumerate(items, 1):
         cells = [
@@ -86,8 +101,7 @@ def _table(items: list[dict], extra: ExtraColumn | None = None) -> str:
             _num(s.get("rsi14"), 1),
             '<span class="yes">Sim</span>' if s["at_entry"] else "Não",
         ]
-        if extra:
-            cells.append(extra[1](s))
+        cells += [c[1](s) for c in columns]
         tds = "".join(
             f'<td class="tk">{c}</td>' if j == 1 else f"<td>{c}</td>"
             for j, c in enumerate(cells)
@@ -160,6 +174,20 @@ def render(result: dict, changes: dict, cfg: dict, state: dict | None = None) ->
             '<p class="mut">Algumas ações tinham preço só até '
             f"{escape(', '.join(_br_date(d) for d in result['other_price_dates']))}.</p>"
         )
+    max_days = cfg.get("options", {}).get("max_days")
+    listed = [s for items in lists.values() for s in items]
+    options_note = ""
+    if any(s.get("option_volume_partial") for s in listed):
+        options_note = (
+            '<p class="mut">* Volume de opções parcial: o mercado já tinha voltado a '
+            "negociar quando os dados de opções foram baixados.</p>"
+        )
+    options_item = (
+        f"<li>Opções (só informação, não é regra): soma de calls e puts dos vencimentos até "
+        f"{max_days} dias depois do fechamento. Volume de opções = contratos negociados no pregão "
+        f"de {price_date}; contratos em aberto = posições abertas informadas pelo Yahoo. "
+        "Passe o mouse no volume para ver calls e puts.</li>"
+    )
     approx_item = (
         f"<li>Aproximações nesta lista: {escape('; '.join(approx))}.</li>"
         if approx
@@ -180,7 +208,7 @@ def render(result: dict, changes: dict, cfg: dict, state: dict | None = None) ->
 No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"))}.{glossary_sentence}</p>
 <div class="fig"><div><b>{len(main)}</b>na lista principal</div><div><b>{at_entry}</b>no ponto de entrada</div>
 <div><b>{len(lists["no_peg"])}</b>lucrativas sem PEG</div><div><b>{len(lists["loss_making"])}</b>no prejuízo</div></div>
-{dates_note}
+{dates_note}{options_note}
 {_table(main, ("PEG", lambda s: _num(s.get("peg"))))}
 <h2>O que mudou</h2>
 {_changes(changes)}
@@ -199,6 +227,7 @@ No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"
 <li>Dados: {escape(result.get("source") or "–")}. Médias simples de 200 e 50 pregões, RSI de 14 pregões (Wilder), retorno de 126 pregões contra o SPY.</li>
 <li>Comparações de lucro e receita usam a soma dos últimos 4 trimestres contra os 4 anteriores; quando o Yahoo não tem trimestres suficientes, o último trimestre contra o mesmo do ano anterior (ou o ano fiscal, para quem divulga por semestre).</li>
 <li>PEG = P/L projetado dividido pelo crescimento de lucro esperado para o próximo ano. ROIC = lucro operacional após imposto dividido pelo capital investido.</li>
+{options_item}
 {approx_item}
 <li>Bancos e seguradoras ficam fora. <a href="{escape(cfg["rules_link"])}">Regras completas</a>.{glossary_item}</li>
 </ul>

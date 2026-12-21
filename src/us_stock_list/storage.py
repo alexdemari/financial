@@ -5,6 +5,7 @@ Data folder layout (--data):
     prices/<TICKER>.csv         date,open,high,low,close,volume (oldest first)
     prices/<TICKER>.json        alternative: history in IBKR get_price_history format
     fundamentals/<TICKER>.json  info, quarterly and annual statements, options, growth estimates
+    options/<TICKER>.json       option volume and open interest of one session (stocks in the lists)
 """
 
 from __future__ import annotations

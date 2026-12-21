@@ -8,6 +8,7 @@ Steps:
   2. prices/: 2 years of daily sessions (adjusted for splits only, as on charts), in batches
   3. fundamentals/: only for stocks that pass the cheap rule 0 filters; files younger than
      `--max-fundamentals-age` days (default 7) are reused, so a run can be resumed.
+  4. options/: only for the stocks in the lists, after the rules (see options.py).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import indicators, storage
+from . import options as opt
 
 log = logging.getLogger(__name__)
 
@@ -280,3 +282,71 @@ def download_all(
             if (done + failed) % 50 == 0:
                 log.info("fundamentals: %d/%d", done + failed, len(pending))
     log.info("fundamentals downloaded in this run: %d (failed: %d)", done, failed)
+
+
+def download_ticker_options(
+    ticker: str, session_date: str, max_days: int, pause: float = 0.3
+) -> dict:
+    """Volume and open interest of the expirations up to max_days after the session."""
+    from zoneinfo import ZoneInfo
+
+    yf = _yf()
+    new_york = ZoneInfo("America/New_York")
+    t = yf.Ticker(ticker)
+    expirations = list(_retry(lambda: t.options) or ())
+    if not expirations:  # Yahoo sometimes returns nothing while rate limiting
+        time.sleep(3)
+        expirations = list(_retry(lambda: t.options) or ())
+    counted = []
+    for expiration in opt.expirations_to_count(expirations, session_date, max_days):
+        chain = _retry(t.option_chain, expiration)
+        counted.append(
+            {
+                "expiration": expiration,
+                "calls": opt.summarize_side(
+                    opt.contract_rows(chain.calls, new_york), session_date
+                ),
+                "puts": opt.summarize_side(
+                    opt.contract_rows(chain.puts, new_york), session_date
+                ),
+            }
+        )
+        time.sleep(pause)
+    return {
+        "ticker": ticker,
+        "session_date": session_date,
+        "downloaded_at": datetime.now(new_york).isoformat(timespec="minutes"),
+        "max_days": max_days,
+        "source": SOURCE,
+        "expirations": counted,
+    }
+
+
+def download_options(
+    folder: Path, tickers: list[str], session_date: str, cfg: dict, workers: int = 4
+) -> None:
+    """Option figures for the stocks in the lists; complete files of the session are reused."""
+    max_days = cfg["options"]["max_days"]
+    pending = []
+    for ticker in tickers:
+        current = opt.read(folder, ticker, session_date)
+        if not (current and not opt.totals(current)["option_volume_partial"]):
+            pending.append(ticker)
+    log.info("options: %d of %d stocks to download", len(pending), len(tickers))
+
+    def fetch_one(ticker: str) -> None:
+        storage.write_json(
+            opt.path(folder, ticker),
+            download_ticker_options(ticker, session_date, max_days),
+        )
+
+    failed = 0
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
+        futures = {executor.submit(fetch_one, tk): tk for tk in pending}
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                failed += 1
+                log.warning("%s: options not downloaded (%s)", futures[future], e)
+    log.info("options downloaded: %d (failed: %d)", len(pending) - failed, failed)

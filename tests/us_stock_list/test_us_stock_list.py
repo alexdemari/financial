@@ -8,9 +8,9 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-from us_stock_list import cli, config, page, rules, storage
+from us_stock_list import cli, config, indicators, page, rules, storage
 from us_stock_list import fundamentals as fd
-from us_stock_list import indicators
+from us_stock_list import options as opt
 
 
 class Indicators(unittest.TestCase):
@@ -286,6 +286,96 @@ class Cyclicals(unittest.TestCase):
         self.assertNotIn(
             "mid_cycle_operating_margin", rules.evaluate_fundamentals(f, cfg)["metrics"]
         )
+
+
+class OptionActivity(unittest.TestCase):
+    def test_counts_only_the_session(self):
+        rows = [
+            ("2026-12-18", 100.0, 500.0),
+            (
+                "2026-12-16",
+                1112.0,
+                339.0,
+            ),  # Yahoo keeps the volume of the last trade day
+            (None, 0.0, 7.0),
+        ]
+        self.assertEqual(
+            opt.summarize_side(rows, "2026-12-18"),
+            {"volume": 100.0, "open_interest": 846.0, "traded_after_session": 0},
+        )
+        rows.append(("2026-12-21", 5.0, 0.0))
+        self.assertEqual(
+            opt.summarize_side(rows, "2026-12-18")["traded_after_session"], 1
+        )
+
+    def test_contract_rows_use_new_york_date(self):
+        from zoneinfo import ZoneInfo
+
+        import pandas as pd
+
+        frame = pd.DataFrame(
+            {
+                # 01:30 UTC on the 19th is still the 18th in New York.
+                "lastTradeDate": pd.to_datetime(
+                    ["2026-12-19 01:30", "2026-12-18 15:00"], utc=True
+                ),
+                "volume": [3.0, float("nan")],
+                "openInterest": [10, 20],
+            }
+        )
+        self.assertEqual(
+            opt.contract_rows(frame, ZoneInfo("America/New_York")),
+            [("2026-12-18", 3.0, 10.0), ("2026-12-18", 0.0, 20.0)],
+        )
+
+    def test_expirations_window(self):
+        self.assertEqual(
+            opt.expirations_to_count(
+                ["2026-12-18", "2026-12-24", "2027-02-16", "2027-02-17", "2027-03-19"],
+                "2026-12-18",
+                60,
+            ),
+            ["2026-12-18", "2026-12-24", "2027-02-16"],
+        )
+
+    def test_page_shows_option_columns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            EndToEnd().build(data)
+            session = storage.read_prices(data, "GOOD").last_date
+            side = {
+                "volume": 1234.0,
+                "open_interest": 5000.0,
+                "traded_after_session": 0,
+            }
+            storage.write_json(
+                opt.path(data, "GOOD"),
+                {
+                    "ticker": "GOOD",
+                    "session_date": session,
+                    "expirations": [
+                        {"expiration": session, "calls": side, "puts": side}
+                    ],
+                },
+            )
+            # Another session's file is ignored.
+            storage.write_json(
+                opt.path(data, "NOPEG"),
+                {"ticker": "NOPEG", "session_date": "2000-01-01", "expirations": []},
+            )
+            output = Path(tmp) / "output"
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["rules", "--data", str(data), "--output", str(output)])
+            result = storage.read_json(output / f"result-{session}.json")
+            good = result["lists"]["main"][0]
+            self.assertEqual(good["option_volume"], 2468)
+            self.assertEqual(good["option_open_interest"], 10000)
+            self.assertIsNone(result["lists"]["no_peg"][0]["option_volume"])
+            html = (output / "list.html").read_text()
+            self.assertIn("Volume de opções", html)
+            self.assertIn('title="calls 1.234, puts 1.234">2.468</span>', html)
+            self.assertIn("<td>10.000</td>", html)
+            self.assertNotIn("parcial", html)
 
 
 class CompactState(unittest.TestCase):
