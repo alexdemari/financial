@@ -377,6 +377,46 @@ class OptionActivity(unittest.TestCase):
             self.assertIn("<td>10.000</td>", html)
             self.assertNotIn("parcial", html)
 
+    def test_page_tables_can_be_sorted_and_filtered(self):
+        result = {
+            "lists": {
+                "main": [
+                    {
+                        "ticker": "GOOD",
+                        "name": "Good Inc",
+                        "sector": "Tech",
+                        "at_entry": True,
+                        "approximations": [],
+                    }
+                ],
+                "no_peg": [],
+                "loss_making": [
+                    {
+                        "ticker": "LOSS",
+                        "name": "Loss Inc",
+                        "sector": "Bio",
+                        "at_entry": False,
+                        "approximations": [],
+                    }
+                ],
+            },
+            "price_date": "2026-12-21",
+            "funnel": {"universe": [], "profitable": [], "loss_making": []},
+            "rules_version": "test",
+        }
+        html = page.render(
+            result,
+            {"first_run": True},
+            {"rules_link": "https://example.com"},
+            state={"a": 1},
+        )
+        self.assertIn('<table data-group="main">', html)
+        self.assertIn('<table data-group="loss_making">', html)
+        # An empty list has no table to sort or filter.
+        self.assertNotIn('data-group="no_peg"', html)
+        self.assertIn("Limpar filtros", html)
+        self.assertEqual(page.read_state_from_page(html), {"a": 1})
+
 
 class CompactState(unittest.TestCase):
     def test_keeps_only_ticker_and_entry(self):

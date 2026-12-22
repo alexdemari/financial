@@ -34,6 +34,213 @@ td.tk{font-weight:700}.yes{color:var(--acc);font-weight:700}
 .bar i{display:block;height:14px;background:var(--ink);border-radius:2px}.bar span:last-child{text-align:right}
 ul{padding-left:20px}a{color:inherit}
 @media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) 3.5em}.bar i{grid-column:1/-1;order:3}}
+th button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+th button::after{content:"\\2195";opacity:.35;margin-left:4px}
+th[aria-sort=ascending] button::after{content:"\\25B2";opacity:1;color:var(--acc)}
+th[aria-sort=descending] button::after{content:"\\25BC";opacity:1;color:var(--acc)}
+.filters{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:14px 16px;margin:22px 0}
+.filters .row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end}
+.filters label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mut)}
+.filters label.check{flex-direction:row;align-items:center;gap:6px;font-size:15px;color:var(--ink)}
+.filters input[type=text],.filters select{font:inherit;font-size:15px;color:var(--ink);background:var(--bg);
+border:1px solid var(--line);border-radius:4px;padding:6px 8px;width:11em;max-width:100%}
+.filters input.small{width:7.5em}
+.filters button{font:inherit;font-size:14px;color:var(--ink);background:none;border:1px solid var(--line);
+border-radius:4px;padding:6px 12px;cursor:pointer}
+.filters p{margin:10px 0 0}
+.count{margin:6px 0 0}
+"""
+
+# Sorting and filtering in the browser, no dependencies. It reads the formatted cells
+# (pt-BR numbers) so it also works on pages published before this script existed.
+SCRIPT = r"""
+(() => {
+  const tables = [...document.querySelectorAll("table[data-group]")];
+  if (!tables.length) return;
+  const STORE = "us-stock-list-view-v1";
+  const GROUP_OF = { main: "profitable", no_peg: "profitable", loss_making: "loss_making" };
+  const parseNumber = (text) => {
+    const t = text.replace(/[*%+\s]/g, "").replace(/\./g, "").replace(",", ".").replace("\u2212", "-");
+    if (t === "" || t === "\u2013" || t === "-") return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : null;
+  };
+  const parseInput = (value) => {
+    let t = value.trim().replace(/\s/g, "");
+    // "1.234,5" and "10.000" are pt-BR; "2.5" is read as a decimal point.
+    if (t.includes(",") || /^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "").replace(",", ".");
+    if (t === "") return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : null;
+  };
+  const el = (tag, attrs = {}, text) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+
+  const models = tables.map((table) => {
+    const headers = [...table.tHead.rows[0].cells].map((th) => th.textContent.trim());
+    const rows = [...table.tBodies[0].rows].map((tr, index) => {
+      const texts = [...tr.cells].map((td) => td.textContent.trim());
+      const nameSpan = tr.cells[1] && tr.cells[1].querySelector("[title]");
+      return {
+        tr, index, texts,
+        numbers: texts.map(parseNumber),
+        name: nameSpan ? nameSpan.getAttribute("title") : "",
+      };
+    });
+    const numeric = headers.map((h, c) =>
+      !["A\u00e7\u00e3o", "Setor", "Ponto de entrada"].includes(h) &&
+      rows.some((r) => r.numbers[c] !== null));
+    const count = el("p", { class: "mut count", "aria-live": "polite" });
+    table.closest(".scroll").after(count);
+    return { table, headers, rows, numeric, count, sort: null,
+             group: GROUP_OF[table.dataset.group] || "profitable" };
+  });
+
+  const box = el("section", { class: "filters", "aria-label": "Filtros da lista" });
+  const row = el("div", { class: "row" });
+  const field = (label, input) => { const l = el("label", {}, label); l.append(input); row.append(l); return input; };
+  const search = field("Ticker ou nome", el("input", { type: "text", placeholder: "ex.: MSFT" }));
+  const sector = field("Setor", el("select"));
+  sector.append(el("option", { value: "" }, "Todos"));
+  const sectors = new Set();
+  for (const m of models) {
+    const c = m.headers.indexOf("Setor");
+    if (c >= 0) m.rows.forEach((r) => r.texts[c] !== "\u2013" && sectors.add(r.texts[c]));
+  }
+  [...sectors].sort((a, b) => a.localeCompare(b, "pt-BR")).forEach((s) => sector.append(el("option", { value: s }, s)));
+  const group = field("Grupo", el("select"));
+  [["", "Todos"], ["profitable", "Lucrativas"], ["loss_making", "No preju\u00edzo"]]
+    .forEach(([v, t]) => group.append(el("option", { value: v }, t)));
+  const ranges = [
+    ["Pre\u00e7o (US$)", "max", "Pre\u00e7o m\u00e1x. (US$)"],
+    ["6 meses", "min", "6 meses m\u00edn. (%)"],
+    ["Volume de op\u00e7\u00f5es", "min", "Volume de op\u00e7\u00f5es m\u00edn."],
+    ["Contratos em aberto", "min", "Contratos em aberto m\u00edn."],
+  ].map(([column, kind, label]) => ({
+    column, kind,
+    input: field(label, el("input", { type: "text", inputmode: "decimal", class: "small" })),
+  }));
+  const entryLabel = el("label", { class: "check" });
+  const entry = el("input", { type: "checkbox" });
+  entryLabel.append(entry, document.createTextNode("S\u00f3 no ponto de entrada"));
+  row.append(entryLabel);
+  const clear = el("button", { type: "button" }, "Limpar filtros");
+  row.append(clear);
+  const summary = el("p", { class: "mut", "aria-live": "polite" });
+  box.append(row, summary, el("p", { class: "mut" },
+    "Clique no t\u00edtulo de uma coluna para ordenar; clique de novo para inverter. Linhas sem o dado somem quando o filtro usa a coluna."));
+  const anchor = document.querySelector(".fig") || models[0].table.closest(".scroll");
+  anchor.after(box);
+
+  const inputs = { search, sector, group, entry, ranges: ranges.map((r) => r.input) };
+  const save = () => {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        search: search.value, sector: sector.value, group: group.value, entry: entry.checked,
+        ranges: ranges.map((r) => r.input.value),
+        sorts: models.map((m) => m.sort),
+      }));
+    } catch (e) { /* storage may be blocked; filters still work */ }
+  };
+  const restore = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE) || "null");
+      if (!v) return;
+      search.value = v.search || "";
+      if ([...sector.options].some((o) => o.value === v.sector)) sector.value = v.sector;
+      group.value = v.group || "";
+      entry.checked = !!v.entry;
+      (v.ranges || []).forEach((value, i) => { if (ranges[i]) ranges[i].input.value = value || ""; });
+      (v.sorts || []).forEach((s, i) => { if (models[i] && s && s.column < models[i].headers.length) models[i].sort = s; });
+    } catch (e) { /* ignore a broken saved view */ }
+  };
+
+  const apply = () => {
+    const words = search.value.trim().toLowerCase();
+    let shown = 0, total = 0;
+    for (const m of models) {
+      total += m.rows.length;
+      const col = (name) => m.headers.indexOf(name);
+      const tickerCol = col("A\u00e7\u00e3o"), sectorCol = col("Setor"), entryCol = col("Ponto de entrada");
+      const groupHidden = group.value !== "" && group.value !== m.group;
+      m.table.closest(".scroll").hidden = groupHidden;
+      let visible = 0;
+      for (const r of m.rows) {
+        let ok = !groupHidden;
+        if (ok && words) ok = (r.texts[tickerCol] + " " + r.name).toLowerCase().includes(words);
+        if (ok && sector.value) ok = r.texts[sectorCol] === sector.value;
+        if (ok && entry.checked) ok = r.texts[entryCol] === "Sim";
+        for (const range of ranges) {
+          if (!ok) break;
+          const limit = parseInput(range.input.value);
+          if (limit === null) continue;
+          const c = col(range.column);
+          const value = c >= 0 ? r.numbers[c] : null;
+          ok = value !== null && (range.kind === "min" ? value >= limit : value <= limit);
+        }
+        r.tr.hidden = !ok;
+        if (ok) visible++;
+      }
+      shown += visible;
+      m.count.textContent = groupHidden
+        ? "Tabela escondida pelo filtro de grupo."
+        : `Mostrando ${visible} de ${m.rows.length}.`;
+    }
+    summary.textContent = `Mostrando ${shown} de ${total} a\u00e7\u00f5es nas tr\u00eas tabelas.`;
+    save();
+  };
+
+  const sortTable = (m) => {
+    m.table.tHead.rows[0].querySelectorAll("th").forEach((th, c) => {
+      th.setAttribute("aria-sort", m.sort && m.sort.column === c ? (m.sort.dir > 0 ? "ascending" : "descending") : "none");
+    });
+    const rows = [...m.rows];
+    if (m.sort) {
+      const { column: c, dir } = m.sort;
+      rows.sort((a, b) => {
+        if (m.numeric[c]) {
+          const x = a.numbers[c], y = b.numbers[c];
+          if (x === null || y === null) return x === y ? a.index - b.index : x === null ? 1 : -1;
+          return (x - y) * dir || a.index - b.index;
+        }
+        return a.texts[c].localeCompare(b.texts[c], "pt-BR") * dir || a.index - b.index;
+      });
+    }
+    const body = m.table.tBodies[0];
+    rows.forEach((r) => body.append(r.tr));
+  };
+
+  for (const m of models) {
+    m.table.tHead.rows[0].querySelectorAll("th").forEach((th, c) => {
+      const button = el("button", { type: "button", title: "Ordenar por " + th.textContent.trim() }, th.textContent.trim());
+      th.textContent = "";
+      th.append(button);
+      button.addEventListener("click", () => {
+        const first = m.numeric[c] && c !== 0 ? -1 : 1;
+        m.sort = m.sort && m.sort.column === c ? { column: c, dir: -m.sort.dir } : { column: c, dir: first };
+        sortTable(m);
+        save();
+      });
+    });
+  }
+
+  [search, ...inputs.ranges].forEach((i) => i.addEventListener("input", apply));
+  [sector, group, entry].forEach((i) => i.addEventListener("change", apply));
+  clear.addEventListener("click", () => {
+    search.value = ""; sector.value = ""; group.value = ""; entry.checked = false;
+    ranges.forEach((r) => { r.input.value = ""; });
+    models.forEach((m) => { m.sort = null; sortTable(m); });
+    apply();
+  });
+
+  restore();
+  models.forEach(sortTable);
+  apply();
+})();
 """
 
 STATE_RE = re.compile(r'<script[^>]*\bid="state"[^>]*>(.*?)</script>', re.S)
@@ -74,7 +281,7 @@ OPTION_COLUMNS: list[ExtraColumn] = [
 ]
 
 
-def _table(items: list[dict], extra: ExtraColumn | None = None) -> str:
+def _table(items: list[dict], group: str, extra: ExtraColumn | None = None) -> str:
     if not items:
         return '<p class="mut">Nenhuma ação nesta lista hoje.</p>'
     headers = [
@@ -109,7 +316,7 @@ def _table(items: list[dict], extra: ExtraColumn | None = None) -> str:
         rows.append(f"<tr>{tds}</tr>")
     ths = "".join(f"<th>{escape(h)}</th>" for h in headers)
     return (
-        f'<div class="scroll"><table><thead><tr>{ths}</tr></thead>'
+        f'<div class="scroll"><table data-group="{group}"><thead><tr>{ths}</tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table></div>"
     )
 
@@ -209,15 +416,15 @@ No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"
 <div class="fig"><div><b>{len(main)}</b>na lista principal</div><div><b>{at_entry}</b>no ponto de entrada</div>
 <div><b>{len(lists["no_peg"])}</b>lucrativas sem PEG</div><div><b>{len(lists["loss_making"])}</b>no prejuízo</div></div>
 {dates_note}{options_note}
-{_table(main, ("PEG", lambda s: _num(s.get("peg"))))}
+{_table(main, "main", ("PEG", lambda s: _num(s.get("peg"))))}
 <h2>O que mudou</h2>
 {_changes(changes)}
 <h2>Lucrativas sem PEG</h2>
 <p>Passam em todas as regras, mas o Yahoo não tem a previsão de crescimento do lucro, então a regra 4 não foi testada.</p>
-{_table(lists["no_peg"])}
+{_table(lists["no_peg"], "no_peg")}
 <h2>No prejuízo</h2>
 <p>Empresas que ainda dão prejuízo e passam nas regras próprias desse grupo (prejuízo encolhendo, caixa para 2 anos, receita +20%, valor da empresa até 10 vezes a receita).</p>
-{_table(lists["loss_making"], ("EV/receita", lambda s: _num(s.get("ev_revenue"))))}
+{_table(lists["loss_making"], "loss_making", ("EV/receita", lambda s: _num(s.get("ev_revenue"))))}
 <h2>Funil</h2>
 <p class="mut">Regra 0 (universo)</p>{_funnel(result["funnel"]["universe"])}
 <p class="mut">Lucrativas</p>{_funnel(result["funnel"]["profitable"])}
@@ -245,5 +452,5 @@ No mesmo período o S&amp;P 500 (SPY) fez {_pct(result.get("return_6m_benchmark"
 <meta name="claude:search" content="{escape(search_meta)}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
-<style>{CSS}</style></head><body><main>{body}</main>{state_html}</body></html>
+<style>{CSS}</style></head><body><main>{body}</main><script>{SCRIPT}</script>{state_html}</body></html>
 """
