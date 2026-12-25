@@ -25,7 +25,7 @@ class Candidates:
     at_entry: list[bool]
 
 
-def passes_fundamentals(fund: dict | None, cfg: dict) -> bool:
+def passes_fundamentals(fund: dict | None, cfg: dict, use_peg: bool = True) -> bool:
     """Rules 0 (market cap) to 5 of the main list, the one with a PEG."""
     if fund is None:
         return False
@@ -38,6 +38,7 @@ def passes_fundamentals(fund: dict | None, cfg: dict) -> bool:
     return all(
         rules._passed(result["rules"].get(rule), rule)
         for rule in ("R1", "R2", "R3", "R4", "R5")
+        if use_peg or rule != "R4"
     )
 
 
@@ -50,7 +51,7 @@ def sec_filter(
         fund = sec.build(
             facts[ticker], session.date(), price, info.get(ticker, {}), peg_growth
         )
-        return passes_fundamentals(fund, cfg)
+        return passes_fundamentals(fund, cfg, use_peg=peg_growth != "none")
 
     return check
 

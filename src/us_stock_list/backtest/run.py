@@ -154,6 +154,13 @@ def versus(portfolio: pd.Series, other: pd.Series, rng: np.random.Generator) -> 
     }
 
 
+def _t(portfolio: pd.Series, benchmark: pd.Series) -> float | None:
+    """t-statistic against the benchmark, only when the months are the same."""
+    if not portfolio.index.equals(benchmark.index):
+        return None
+    return round(engine.newey_west_t((portfolio - benchmark).to_numpy()), 2)
+
+
 def _against_draws(inputs, months, sessions, entry_only, portfolio_run, cost) -> dict:
     rng = np.random.default_rng(SEED)
     draws = [
@@ -265,13 +272,16 @@ def backtest(inputs: Inputs, start: str) -> dict:
             choose(monthly_lists(inputs, at)), at=at
         )
     if inputs.facts:
-        variants["PEG on 3-year growth"] = lambda: go(
-            choose(monthly_lists(inputs, sessions, "3y"))
-        )
+        for name, peg in (("PEG on 3-year growth", "3y"), ("without the PEG", "none")):
+            variants[name] = lambda peg=peg: go(
+                choose(monthly_lists(inputs, sessions, peg))
+            )
     result["sensitivity"] = {}
     for name, make in variants.items():
-        variant_run, _ = make()
-        result["sensitivity"][name] = _numbers(variant_run)
+        variant_run, variant_returns = make()
+        result["sensitivity"][name] = _numbers(variant_run) | {
+            "versus_benchmark_t": _t(variant_returns[0], spy)
+        }
         log.info("%s: %s", name, result["sensitivity"][name])
     half = len(months) // 2
     result["halves"] = {

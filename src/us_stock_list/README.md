@@ -87,3 +87,28 @@ times the revenue of the last 12 months.
 Four fiscal years are shorter than a full cycle, so the average can still be
 high in sectors that boomed in 2022 to 2025 (shipping, energy).
 Set `"cyclical": {"enabled": false}` in rules.json to go back to the old rules.
+
+## Backtest (`us_stock_list.backtest`)
+
+Tests a portfolio of 10 equal-weight stocks picked from the list every month: at the entry point,
+strongest 6-month return first, at most 2 per sector. Signals use the last close of the month and
+trades happen at the next session's close.
+
+```
+export PYTHONPATH=src
+python -m us_stock_list.backtest prices --data DIR       # Yahoo, daily since 2009
+python -m us_stock_list.backtest sec --data DIR          # SEC company facts, by filing date
+python -m us_stock_list.backtest past-large --data DIR   # companies that were large and shrank
+python -m us_stock_list.backtest run --data DIR --output reports/us_stock_list
+```
+
+`DIR` needs the `universe.json` and `fundamentals/` of the daily list (for sectors and industries).
+
+What differs from the daily list:
+
+- Fundamentals come from the SEC and count only from the day after they are filed. Companies that
+  do not file 10-K and 10-Q stay out.
+- The PEG uses realized profit growth, because past analyst estimates have no free history.
+- Listed options, open interest and IV Rank are not checked, for the same reason.
+- Companies no longer listed have no free prices. `large_companies_by_year` counts them.
+- Without SEC facts the result says `"partial": true`: only the price rules were checked.

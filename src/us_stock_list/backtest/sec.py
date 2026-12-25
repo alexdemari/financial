@@ -16,6 +16,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
@@ -46,6 +47,11 @@ REVENUE = (
     "SalesRevenueNet",
     "SalesRevenueGoodsNet",
     "SalesRevenueServicesNet",
+    "RevenuesNetOfInterestExpense",
+    "RegulatedAndUnregulatedOperatingRevenue",
+    "RealEstateRevenueNet",
+    "OilAndGasRevenue",
+    "HealthCareOrganizationRevenue",
 )
 OPERATING_INCOME = ("OperatingIncomeLoss",)
 PRETAX_INCOME = (
@@ -70,8 +76,11 @@ DEPRECIATION = (
     "DepreciationAmortizationAndAccretionNet",
     "DepreciationAndAmortization",
     "DepreciationAmortizationAndOther",
-    "Depreciation",
+    "OtherDepreciationAndAmortization",
+    "CostOfGoodsAndServicesSoldDepreciationAndAmortization",
 )
+DEPRECIATION_ONLY = ("Depreciation", "DepreciationNonproduction")
+AMORTIZATION = ("AmortizationOfIntangibleAssets", "AdjustmentForAmortization")
 OPERATING_CASH = (
     "NetCashProvidedByUsedInOperatingActivities",
     "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
@@ -82,6 +91,12 @@ CAPEX = (
     "PaymentsToAcquireOtherPropertyPlantAndEquipment",
     "PaymentsForCapitalImprovements",
     "PaymentsToAcquireOilAndGasPropertyAndEquipment",
+    "PaymentsToExploreAndDevelopOilAndGasProperties",
+    "PaymentsToAcquireOilAndGasProperty",
+    "PaymentsToAcquireOtherProductiveAssets",
+    "PaymentsToAcquireMachineryAndEquipment",
+    "PaymentsForProceedsFromProductiveAssets",
+    "PaymentsToDevelopRealEstateAssets",
 )
 DILUTED_SHARES = (
     "WeightedAverageNumberOfDilutedSharesOutstanding",
@@ -118,9 +133,7 @@ SHORT_TERM_DEBT = ("ShortTermBorrowings", "CommercialPaper")
 LEASES = (
     "OperatingLeaseLiabilityNoncurrent",
     "OperatingLeaseLiabilityCurrent",
-    "FinanceLeaseLiabilityNoncurrent",
-    "FinanceLeaseLiabilityCurrent",
-)
+)  # finance leases are often inside the debt tags already; Yahoo leaves them out too
 EQUITY = (
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
@@ -130,7 +143,7 @@ BALANCE_SHARES = "CommonStockSharesOutstanding"
 
 _ALL_TAGS = {
     *REVENUE, *OPERATING_INCOME, *PRETAX_INCOME, *INTEREST_EXPENSE, *INCOME_TAX,
-    *NET_INCOME, *DEPRECIATION, *OPERATING_CASH, *CAPEX, *DILUTED_SHARES, *CASH,
+    *NET_INCOME, *DEPRECIATION, *DEPRECIATION_ONLY, *AMORTIZATION, *OPERATING_CASH, *CAPEX, *DILUTED_SHARES, *CASH,
     *CASH_AND_SHORT_TERM, *SHORT_TERM_INVESTMENTS, *DEBT_NONCURRENT,
     *DEBT_ALL_MATURITIES, *DEBT_CURRENT, *LONG_TERM_DEBT_CURRENT, *SHORT_TERM_DEBT,
     *LEASES, *EQUITY, COVER_SHARES, BALANCE_SHARES,
@@ -305,6 +318,16 @@ def _dated(points: Points, newest: int | None = None) -> dict[str, float]:
     return {date.fromordinal(e).isoformat(): points[e] for e in ends}
 
 
+def _depreciation(flow: Callable) -> Points:
+    """Depreciation and amortization. Some companies tag only the first under the joint name."""
+    joint, _ = flow(DEPRECIATION)
+    alone, _ = flow(DEPRECIATION_ONLY)
+    amortization, _ = flow(AMORTIZATION)
+    out = {e: v + amortization.get(e, 0.0) for e, v in alone.items()}
+    out.update({e: v for e, v in joint.items() if v != alone.get(e)})
+    return out
+
+
 def _debt(view: _View, day: int) -> tuple[float | None, float]:
     """(financial debt, leases) on a balance sheet date. Debt is None when nothing is tagged."""
 
@@ -341,22 +364,37 @@ def build(
         return None
     newest = max(revenue_q)
 
-    operating_q, operating_y = view.flow(OPERATING_INCOME)
-    pretax_q, pretax_y = view.flow(PRETAX_INCOME)
+    def flow(tags: tuple[str, ...]) -> tuple[Points, Points]:
+        """Leaves out a line the company stopped reporting, instead of using its old values."""
+        quarterly, annual = view.flow(tags)
+        return (
+            quarterly if quarterly and max(quarterly) >= newest - 10 else {},
+            annual if annual and max(annual) >= newest - 460 else {},
+        )
+
     if (
-        newest not in operating_q
-    ):  # no operating line in the filing: profit before interest and tax
-        interest_q, interest_y = view.flow(INTEREST_EXPENSE)
+        _trailing(revenue_q) or 1
+    ) <= 0:  # derivative losses booked as revenue: no margin to judge
+        return None
+
+    operating_q, operating_y = flow(OPERATING_INCOME)
+    pretax_q, pretax_y = flow(PRETAX_INCOME)
+    tax_q, tax_y = flow(INCOME_TAX)
+    net_q, net_y = flow(NET_INCOME)
+    if newest not in operating_q:
+        # No operating line in the filing: rebuild it from the bottom of the statement.
+        interest_q, interest_y = flow(INTEREST_EXPENSE)
+        if newest not in pretax_q:
+            pretax_q = {e: v + tax_q.get(e, 0.0) for e, v in net_q.items()}
+            pretax_y = {e: v + tax_y.get(e, 0.0) for e, v in net_y.items()}
         operating_q = {e: v + interest_q.get(e, 0.0) for e, v in pretax_q.items()}
         operating_y = {e: v + interest_y.get(e, 0.0) for e, v in pretax_y.items()}
     if newest not in operating_q:
         return None
 
-    depreciation_q, _ = view.flow(DEPRECIATION)
-    tax_q, _ = view.flow(INCOME_TAX)
-    net_q, net_y = view.flow(NET_INCOME)
-    cash_q, cash_y = view.flow(OPERATING_CASH)
-    capex_q, capex_y = view.flow(CAPEX)
+    ebitda_q = _combine(operating_q, _depreciation(flow), 1)
+    cash_q, cash_y = flow(OPERATING_CASH)
+    capex_q, capex_y = flow(CAPEX)
     if capex_q or capex_y:
         free_q = _combine(cash_q, capex_q, -1)
         free_y = _combine(cash_y, capex_y, -1)
@@ -365,7 +403,7 @@ def build(
 
     balance: dict[str, dict[str, float]] = {}
     equity = view.points(EQUITY)
-    if equity:
+    if equity and max(equity) >= newest - 10:
         balance_day = max(equity)
         cash = view.at(CASH_AND_SHORT_TERM, balance_day)
         if cash is None:
@@ -407,7 +445,7 @@ def build(
         "income_quarterly": {
             "Total Revenue": _dated(revenue_q),
             "Operating Income": _dated(operating_q),
-            "EBITDA": _dated(_combine(operating_q, depreciation_q, 1)),
+            "EBITDA": _dated(ebitda_q),
             "Tax Rate For Calcs": _dated(
                 {e: tax_q[e] / v for e, v in pretax_q.items() if v > 0 and e in tax_q}
             ),

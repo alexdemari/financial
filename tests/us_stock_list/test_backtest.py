@@ -175,6 +175,30 @@ def test_company_that_stopped_filing_is_out():
     assert sec.build(facts, date(2019, 12, 31), 100.0, INFO) is None
 
 
+def test_a_line_no_longer_reported_is_missing_not_old():
+    document = company()
+    tags = document["facts"]["us-gaap"]
+    for tag in ("DepreciationDepletionAndAmortization", "NetIncomeLoss"):
+        unit = tags[tag]["units"]
+        unit["USD"] = [r for r in unit["USD"] if r["end"] < "2019-12-01"]
+    fund = sec.build(sec.parse(document), date(2020, 9, 30), 100.0, INFO)
+    assert fund["income_quarterly"]["EBITDA"] == {}
+    assert fund["info"]["forwardPE"] is None
+    assert fund["growth_estimates"]["+1y"] is None
+
+
+def test_amortization_is_added_when_only_depreciation_is_tagged():
+    document = company()
+    tags = document["facts"]["us-gaap"]
+    joint = tags["DepreciationDepletionAndAmortization"]
+    tags["Depreciation"] = joint
+    tags["AmortizationOfIntangibleAssets"] = joint
+    day = date(2020, 9, 30)
+    both = sec.build(sec.parse(document), day, 100.0, INFO)["income_quarterly"]
+    revenue = both["Total Revenue"]["2020-06-30"]
+    assert both["EBITDA"]["2020-06-30"] == pytest.approx(revenue * (0.25 + 0.10))
+
+
 def test_rules_run_on_sec_numbers():
     cfg = config.load(None)
     facts = sec.parse(company())
